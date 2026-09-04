@@ -22,7 +22,22 @@ class LinkSHARK:
         # precompile regex
         self._direct_link_jira = re.compile('(?P<ID>[A-Z][A-Z0-9_]+-[0-9]+)', re.I | re.M)
         self._direct_link_bz = re.compile('(bug|issue|bugzilla)[s]{0,1}[#\s]*(?P<ID>[0-9]+)', re.I | re.M)
-        self._direct_link_gh = re.compile('(bug|issue|close|fixes)[s]{0,1}[#\s]*(?P<ID>[0-9]+)', re.I | re.M)
+        # GitHub issue/PR references. Matches the following commit-message forms
+        # (case-insensitive), where <N> is the issue/PR number:
+        #   bug #N, bugs #N, issue #N, issues #N
+        #   close #N, closes #N, fix #N, fixes #N, fixed #N
+        #   resolve #N, resolves #N, resolved #N
+        #   pull request #N            (GitHub auto-generated merge commits:
+        #                                 "Merge pull request #N from ...")
+        #   pr #N, PR #N, pr#N, PR123   (abbreviation, with or without separator)
+        # A leading word boundary prevents subword matches such as "spr #N" or
+        # "description". "request" is only ever matched as part of the phrase
+        # "pull request", so "feature request #N" is intentionally NOT matched.
+        self._direct_link_gh = re.compile(r'\b(bug|issue|close[s]?|fix(ed|es)?|resolve[sd]?|pull request|pr)[#\s:]*(?P<ID>[0-9]+)', re.I | re.M)
+        # GitHub squash-merge references. Squash-merged PRs produce commit
+        # messages of the form "Title (#N)", where <N> is the PR number and no
+        # keyword precedes it. This pattern captures that trailing parenthetical.
+        self._direct_link_gh_pr_paren = re.compile(r'\(#(?P<ID>\d+)\)', re.I | re.M)
         self._direct_link_szz = re.compile('(\d+)', re.M)
         self._bug_id_pattern = re.compile(r"jira(\sissue)?\s\#?(?P<ID>\d+)", re.I | re.M)
         self._szz_keyword = re.compile('(\s|^)fix(e[ds])?|(\s|^)bugs?|(\s|^)defects?|(\s|^)patch|(\s|^)issue[s]{0,1}',
@@ -138,14 +153,15 @@ class LinkSHARK:
 
     def _gh_issues(self, issue_system, message):
         ret = []
-        for m in self._direct_link_gh.finditer(message):
-            try:
-                i = Issue.objects.get(issue_system_id=issue_system.id, external_id=m.group('ID').upper())
-                self._found_keys.add(m.group('ID').upper())
-                ret.append(i)
+        for pattern in (self._direct_link_gh, self._direct_link_gh_pr_paren):
+            for m in pattern.finditer(message):
+                try:
+                    i = Issue.objects.get(issue_system_id=issue_system.id, external_id=m.group('ID').upper())
+                    self._found_keys.add(m.group('ID').upper())
+                    ret.append(i)
 
-            except Issue.DoesNotExist:
-                self._errored_keys.add(m.group('ID').upper())
+                except Issue.DoesNotExist:
+                    self._errored_keys.add(m.group('ID').upper())
         return ret
 
     def _bz_issues(self, issue_system, message):
